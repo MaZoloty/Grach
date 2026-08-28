@@ -1274,6 +1274,18 @@ summary small {
   padding: 0 20px 20px;
 }
 
+.price-list-group {
+  margin: 16px 0 0;
+  padding: 12px 0 4px;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.price-list-group:first-child {
+  margin-top: 0;
+}
+
 .price-list div {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
