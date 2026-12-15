@@ -1,4 +1,19 @@
 const siteConfig = window.GrachSiteConfig || {};
+const metrikaId = Number(siteConfig.metrikaId || 0);
+
+function canTrackGoals() {
+  return metrikaId > 0 && window.__grachMetrikaLoaded === true && typeof window.ym === "function";
+}
+
+function ymGoal(name, params, callback) {
+  if (!canTrackGoals()) return false;
+  try {
+    window.ym(metrikaId, "reachGoal", name, params, callback);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
 
 /* ── Header scroll state ─────────────────────── */
 (function () {
@@ -59,7 +74,7 @@ document.querySelectorAll(".qr-consult-link").forEach((link) => {
   // Start button
   const startBtn = document.querySelector(".qr-btn-start");
   if (startBtn) startBtn.addEventListener("click", () => {
-    if (typeof ym !== "undefined") ym(109386062, 'reachGoal', 'quiz_start');
+    ymGoal("quiz_start");
     show(1);
   });
 
@@ -155,7 +170,7 @@ document.querySelectorAll(".qr-consult-link").forEach((link) => {
     const painLabels = { irritation: "Раздражение и зуд", ingrown: "Вросшие волосы и тёмные точки", fast: "Волосы растут слишком быстро", laser_failed: "Лазер уже пробовала — без результата", none: "Ищу долгосрочный результат" };
     const goalLabels = { permanent: "Убрать навсегда (системный курс)", quick: "Гладкость за один визит", trial: "Попробовать, оценить комфорт" };
 
-    if (typeof ym !== "undefined") ym(109386062, 'reachGoal', 'quiz_finish');
+    ymGoal("quiz_finish");
     window.quizResult = {
       zone: zoneLabels[zone] || zone,
       hairType: hairTypeLabels[hairType] || hairType,
@@ -179,7 +194,6 @@ document.querySelectorAll(".qr-consult-link").forEach((link) => {
   const totalEl = document.getElementById("calcTotal");
   const timeEl = document.getElementById("calcTime");
   const detailsEl = document.getElementById("calcDetails");
-  const bookLink = document.getElementById("calcBookLink");
   const minutesInput = document.getElementById("electroMinutes");
   const electroInclude = document.getElementById("electroInclude");
   const electroBox = root.querySelector(".electro-box");
@@ -196,7 +210,7 @@ document.querySelectorAll(".qr-consult-link").forEach((link) => {
       { zones: ["deep-bikini", "underarms"], price: 3200, time: 30, name: "комбо 1: глубокое бикини + подмышки" },
       { zones: ["deep-bikini", "underarms", "shins"], price: 5300, time: 60, name: "комбо 4: глубокое бикини + подмышки + голени" },
       { zones: ["deep-bikini", "underarms", "legs-full"], price: 6400, time: 90, name: "комбо 5: глубокое бикини + подмышки + ноги полностью" },
-      { zones: ["underarms", "bikini-classic", "deep-bikini", "shins", "legs-full", "arms-full"], price: 9900, time: 120, name: "комбо 6: все включено" },
+      { zones: [], allZones: true, price: 9900, time: 120, name: "комбо 6: все включено" },
     ],
   };
 
@@ -227,7 +241,8 @@ document.querySelectorAll(".qr-consult-link").forEach((link) => {
       const fits = combo.zones.every((zone) => selectedIds.has(zone));
       if (!fits) return;
       const comboSet = new Set(combo.zones);
-      const rest = items.filter((item) => !comboSet.has(item.id));
+      // «Всё включено» covers the chosen zones, without requiring overlapping zones together.
+      const rest = combo.allZones ? [] : items.filter((item) => !comboSet.has(item.id));
       const candidate = {
         price: combo.price + rest.reduce((sum, item) => sum + item.price, 0),
         time: combo.time + rest.reduce((sum, item) => sum + item.time, 0),
@@ -342,11 +357,6 @@ document.querySelectorAll(".qr-consult-link").forEach((link) => {
   root.addEventListener("change", update);
   if (minutesInput) minutesInput.addEventListener("input", update);
   if (resetBtn) resetBtn.addEventListener("click", resetAll);
-  if (bookLink) {
-    bookLink.addEventListener("click", () => {
-      if (typeof ym !== "undefined") ym(109386062, "reachGoal", "calculator_booking_click");
-    });
-  }
   update();
 })();
 
@@ -417,7 +427,7 @@ document.querySelectorAll(".qr-consult-link").forEach((link) => {
       if (!response.ok || !data?.ok) {
         throw new Error(data?.error || "Не удалось отправить заявку");
       }
-      if (typeof ym !== "undefined") ym(109386062, "reachGoal", "consultation_submit");
+      ymGoal("consultation_submit");
     } catch (_) {
       if (btn) {
         btn.disabled = false;
@@ -483,7 +493,6 @@ document.querySelectorAll(".qr-consult-link").forEach((link) => {
   const accept = document.getElementById("cookieAccept");
   const decline = document.getElementById("cookieDecline");
   const settingsButtons = document.querySelectorAll("[data-cookie-settings]");
-  const metrikaId = Number(siteConfig.metrikaId || 109386062);
 
   const storage = {
     get() {
@@ -559,14 +568,50 @@ document.querySelectorAll(".qr-consult-link").forEach((link) => {
 
 /* ── Yandex Metrika goals ─────────────────────── */
 (function () {
-  const ymGoal = (name) => { if (typeof ym !== "undefined") ym(109386062, 'reachGoal', name); };
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest?.("a[href]");
+    if (!link || event.defaultPrevented) return;
 
-  // Кнопки записи на Dikidi
-  document.querySelectorAll('a[href*="dikidi.net"]').forEach((el) => {
-    el.addEventListener("click", () => ymGoal("book_online"));
+    const url = new URL(link.href, window.location.href);
+    let goal;
+    const params = {};
+
+    if (link.hasAttribute("data-booking-link") && url.hostname === "dikidi.net") {
+      goal = "book_online";
+      params.placement = link.id === "calcBookLink" ? "calculator"
+        : link.closest(".mobile-bar") ? "mobile_bar"
+        : link.classList.contains("qr-online") ? "quiz" : "site";
+      // These remain separate diagnostic goals, not additional bookings.
+      if (params.placement === "calculator") ymGoal("calculator_booking_click");
+      if (params.placement === "mobile_bar") ymGoal("mobile_bar_click");
+    } else if (link.hasAttribute("data-review-link") && url.hostname === "dikidi.net") {
+      goal = "reviews_click";
+    } else if (url.protocol === "tel:") {
+      goal = "phone_click";
+    } else if (url.hostname === "vk.me" || url.hostname === "vk.com") {
+      goal = "vk_click";
+    } else {
+      return;
+    }
+
+    const sameTab = !link.target || link.target === "_self";
+    const plainClick = event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+    if (!sameTab || !plainClick || link.hasAttribute("download") || !canTrackGoals()) {
+      ymGoal(goal, params);
+      return;
+    }
+
+    event.preventDefault();
+    let navigated = false;
+    let timeout;
+    const navigate = () => {
+      if (navigated) return;
+      navigated = true;
+      window.clearTimeout(timeout);
+      window.location.assign(link.href);
+    };
+    // Blocked or slow analytics must never prevent contacting the studio.
+    timeout = window.setTimeout(navigate, 600);
+    if (!ymGoal(goal, params, navigate)) navigate();
   });
-
-  // Нижняя кнопка "Онлайн запись"
-  const mobileBarLink = document.querySelector(".mobile-bar a");
-  if (mobileBarLink) mobileBarLink.addEventListener("click", () => ymGoal("mobile_bar_click"));
 })();
